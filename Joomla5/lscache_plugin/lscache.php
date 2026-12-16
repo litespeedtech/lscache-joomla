@@ -1718,15 +1718,15 @@ class plgSystemLSCache extends CMSPlugin {
     }
 
     /**
-     * Does the visitor carry a recorded consent decision?
+     * Does the visitor carry any of the configured vary cookies?
      *
      * Cookie names come from configuration rather than code: this plugin doesn't need
-     * to know which consent manager is installed. An empty field means the setting is
-     * off - there is no separate toggle, a site that wants this off just clears the
-     * field.
+     * to know which extension or consent manager sets them. An empty field means the
+     * setting is off - there is no separate toggle, a site that wants this off just
+     * clears the field.
      */
-    private function hasConsentDecision() {
-        $configured = (string) $this->settings->get('consentCookies', '');
+    private function hasVaryCookie() {
+        $configured = (string) $this->settings->get('varyCookies', '');
         $names      = array_filter(array_map('trim', explode(',', $configured)), 'strlen');
 
         // No usable name - empty field, blanks, commas only: the setting is off, no
@@ -1752,9 +1752,9 @@ class plgSystemLSCache extends CMSPlugin {
      *  event here lets those extensions vary the LiteSpeed cache too, the GDPR
      *  consent state (com_gdpr, "auto manage caching" set to Advanced) being
      *  the typical case: without it a single cached copy is shared by visitors
-     *  who accepted and refused cookies alike. An empty consentCookies list turns
-     *  this off entirely - what a site whose HTML does NOT depend on consent
-     *  should do, since a consent manager that started filtering HTML server
+     *  who accepted and refused cookies alike. An empty varyCookies list turns
+     *  this off entirely - what a site whose HTML does NOT depend on the listed
+     *  cookies should do, since an extension that started changing HTML server
      *  side would otherwise make this dangerous overnight.
      */
     private function getPageCacheVary() {
@@ -1762,14 +1762,14 @@ class plgSystemLSCache extends CMSPlugin {
             return '';
         }
 
-        // A visitor who hasn't decided anything sees the site's default output,
-        // identical for everyone: one shared copy is accurate. Varying on this state
-        // would exile every first visit into a variant that's never pre-warmed, the
-        // rebuild crawler and every PageSpeed audit included, since they all arrive
-        // cookieless and only ever load a page once, guaranteeing a miss on a page
-        // that's actually identical to the shared copy. Only a visitor who has
-        // actually decided gets their own variant.
-        if (!$this->hasConsentDecision()) {
+        // A visitor who carries none of the configured cookies sees the site's
+        // default output, identical for everyone: one shared copy is accurate.
+        // Varying on this state would exile every first visit into a variant that's
+        // never pre-warmed, the rebuild crawler and every PageSpeed audit included,
+        // since they all arrive cookieless and only ever load a page once,
+        // guaranteeing a miss on a page that's actually identical to the shared
+        // copy. Only a visitor carrying a configured cookie gets their own variant.
+        if (!$this->hasVaryCookie()) {
             return '';
         }
 
