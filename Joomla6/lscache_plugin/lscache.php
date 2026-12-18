@@ -179,23 +179,25 @@ class plgSystemLSCache extends CMSPlugin {
         if ($this->isAdmin()) {
             $this->pageCachable = false;
             $this->purgeAdmin($option);
-        } else {
-            // Evaluate without writing. The key computed here is provisional: consent
-            // managers populate the session during render, so the routing-time value
-            // differs from the final one. Writing both produced two contradictory
-            // Set-Cookie _lscache_vary headers in the same response. The authoritative
-            // write happens at the end of the request, in onAfterRender().
-            $this->checkVary("", false);
+            return;
+        }             
+        // Evaluate without writing. The key computed here is provisional: consent
+        // managers populate the session during render, so the routing-time value
+        // differs from the final one. Writing both produced two contradictory
+        // Set-Cookie _lscache_vary headers in the same response. The authoritative
+        // write happens at the end of the request, in onAfterRender().
+        $this->checkVary("", false);
+
+        $user = Factory::getUser();
+        if($user->get('guest')){
             if($app->input->get("lscache_formtoken")=="1"){
                 $token = Session::getFormToken();
                 $app->input->post->set($token,'1');
             }
         }
-
         
         //avoid some application have expired login session serve 
         $session = Factory::getSession();
-        $user = Factory::getUser();
         if(($session->get('lscacheLogin')!='1') && !$user->get('guest')){
             $this->pageCachable = false;
         }
@@ -549,10 +551,21 @@ class plgSystemLSCache extends CMSPlugin {
 
         $content = $this->app->getBody();
         $token = Session::getFormToken();
-        $search = '#<input.*?name="'. $token . '".*?>#';
-        $replace = '<input type="hidden" name="lscache_formtoken" value="1">';
-        $data = preg_replace($search, $replace, $content, -1, $count);
-        $this->app->setBody($data);
+        if(Factory::getUser()->get('guest')){
+            $search = '#<input.*?name="'. $token . '".*?>#';
+            $replace = '<input type="hidden" name="lscache_formtoken" value="1">';
+            $data = preg_replace($search, $replace, $content, -1, $count);
+            $this->app->setBody($data);
+        } else if ($this->esiEnabled && LITESPEED_ESI_SUPPORT) {
+            $data = str_replace($token, $this->esiTokenBlock(), $content, $count);
+            if ($count > 0) {
+                $this->esion = true;
+                $this->app->setBody($data);
+            }
+        } else if (strpos($content, $token) !== false) {
+            header('X-LiteSpeed-Cache-Control: no-cache');
+            return;
+        }
         
         if ($cacheTimeout == 0) {
             $this->sendEsiOnly();
@@ -2428,7 +2441,7 @@ class plgSystemLSCache extends CMSPlugin {
     protected function esiTokenForm(){
         $this->lscInstance->checkPrivateCookie();
         $this->lscInstance->cachePrivate('token','token');
-        echo HTMLHelper::_( 'form.token' );
+        echo Session::getFormToken();
     }
 
     protected function esiTokenBlock(){
