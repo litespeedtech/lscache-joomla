@@ -523,9 +523,13 @@ class plgSystemLSCache extends CMSPlugin {
             $this->cacheTags[] = LiteSpeedCacheCore::urlTag($_SERVER['REQUEST_URI']);
             // LiteSpeed serves a URL with ignored query parameters (fbclid, utm_*, ...) from the same
             // cache copy, which then carries that request's URL tag. Tag the path alone as well, so
-            // "Purge URL" for the plain address reaches every copy of the page.
+            // "Purge URL" for the plain address reaches every copy of the page. Only when every
+            // parameter is one LiteSpeed leaves out of the cache key: a URL with other parameters
+            // (?page=2, ?filter=...) is a page of its own, and purging the plain address must not
+            // purge it too.
             $pathOnly = strtok((string) $_SERVER['REQUEST_URI'], '?');
-            if ($pathOnly !== false && $pathOnly !== (string) $_SERVER['REQUEST_URI']) {
+            if ($pathOnly !== false && $pathOnly !== (string) $_SERVER['REQUEST_URI']
+                && $this->onlyIgnoredParams((string) parse_url((string) $_SERVER['REQUEST_URI'], PHP_URL_QUERY))) {
                 $this->cacheTags[] = LiteSpeedCacheCore::urlTag($pathOnly);
             }
         }
@@ -1959,6 +1963,58 @@ class plgSystemLSCache extends CMSPlugin {
                 $inputCookie->set(LiteSpeedCacheBase::VARY_COOKIE, $value, ['expires' => 0, 'path' => '/']);
             }
             return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * True when every parameter of the query string is one that LiteSpeed leaves out of the cache
+     * key, so the page is served from the same cache copy as the plain address.
+     *
+     * The names come from the site's own LiteSpeed rules: the "CacheKeyModify -qs:<name>" lines of
+     * the .htaccess file ("utm*" style wildcards included). Without such lines LiteSpeed keeps every
+     * parameter in the cache key, each URL has its own cache copy and URL tag, and the path alone
+     * is never needed.
+     *
+     * @param   string  $query  The query string, without "?"
+     *
+     * @return  bool
+     */
+    private function onlyIgnoredParams($query) {
+        static $ignored = null;
+
+        if ($ignored === null) {
+            $ignored = [];
+            $rules   = @file_get_contents(JPATH_ROOT . '/.htaccess');
+
+            if (is_string($rules) && preg_match_all('/^\s*CacheKeyModify\s+-qs:(\S+)/mi', $rules, $m)) {
+                $ignored = array_map('strtolower', $m[1]);
+            }
+        }
+
+        if ($query === '' || !$ignored) {
+            return false;
+        }
+
+        foreach (explode('&', $query) as $pair) {
+            if ($pair === '') {
+                continue;
+            }
+
+            $name  = strtolower(rawurldecode(strtok($pair, '=')));
+            $found = false;
+
+            foreach ($ignored as $rule) {
+                if ($rule === $name || (substr($rule, -1) === '*' && strncmp($name, substr($rule, 0, -1), strlen($rule) - 1) === 0)) {
+                    $found = true;
+                    break;
+                }
+            }
+
+            if (!$found) {
+                return false;
+            }
         }
 
         return true;
