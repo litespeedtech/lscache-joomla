@@ -1949,19 +1949,67 @@ class plgSystemLSCache extends CMSPlugin {
 
         if (!isset($_COOKIE[LiteSpeedCacheBase::VARY_COOKIE])) {
             if ($writeCookie) {
-                $inputCookie->set(LiteSpeedCacheBase::VARY_COOKIE, $value, ['expires' => 0, 'path' => '/']);
+                $inputCookie->set(LiteSpeedCacheBase::VARY_COOKIE, $value, ['expires' => $this->varyExpires(), 'path' => '/']);
             }
             return false;
         }
 
         if ($_COOKIE[LiteSpeedCacheBase::VARY_COOKIE] != $value) {
             if ($writeCookie) {
-                $inputCookie->set(LiteSpeedCacheBase::VARY_COOKIE, $value, ['expires' => 0, 'path' => '/']);
+                $inputCookie->set(LiteSpeedCacheBase::VARY_COOKIE, $value, ['expires' => $this->varyExpires(), 'path' => '/']);
             }
             return false;
         }
 
         return true;
+    }
+
+    /**
+     * Expiry of the vary cookie.
+     *
+     * By default the vary cookie ends with the browser session. A user who logged in with
+     * "Remember me" and comes back after closing the browser then arrives with only Joomla's
+     * remember-me cookie: the request misses the logged-in cache variant, goes to PHP, and the
+     * whole page is built again while the Authentication - Cookie plugin logs the user back in.
+     *
+     * When the request carries a remember-me cookie, or this response sets one, the vary cookie
+     * lasts as long as the Authentication - Cookie plugin keeps users logged in ("Cookie
+     * Lifetime"), so the returning user gets the cached logged-in variant at once. Without
+     * "Remember me" nothing changes.
+     *
+     * @return  int  Unix time, or 0 for a session cookie
+     */
+    private function varyExpires() {
+        $remember = false;
+
+        foreach (array_keys($_COOKIE) as $name) {
+            if (strncmp((string) $name, 'joomla_remember_me_', 19) === 0) {
+                $remember = true;
+                break;
+            }
+        }
+
+        if (!$remember) {
+            foreach (headers_list() as $header) {
+                if (preg_match('/^Set-Cookie:\s*joomla_remember_me_[^=]*=([^;]*)/i', $header, $m) && $m[1] !== '' && strcasecmp($m[1], 'deleted') !== 0) {
+                    $remember = true;
+                    break;
+                }
+            }
+        }
+
+        if (!$remember || !PluginHelper::isEnabled('authentication', 'cookie')) {
+            return 0;
+        }
+
+        $plugin = PluginHelper::getPlugin('authentication', 'cookie');
+        $days   = 60;
+
+        if (is_object($plugin) && !empty($plugin->params)) {
+            $days = (int) (new \Joomla\Registry\Registry($plugin->params))->get('cookie_lifetime', 60);
+        }
+
+        return time() + max(1, $days) * 86400;
     }
 
     public function onAjaxLscache() {
