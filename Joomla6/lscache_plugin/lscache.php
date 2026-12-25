@@ -521,16 +521,14 @@ class plgSystemLSCache extends CMSPlugin {
 
         if (isset($_SERVER['REQUEST_URI'])) {
             $this->cacheTags[] = LiteSpeedCacheCore::urlTag($_SERVER['REQUEST_URI']);
-            // LiteSpeed serves a URL with ignored query parameters (fbclid, utm_*, ...) from the same
-            // cache copy, which then carries that request's URL tag. Tag the path alone as well, so
-            // "Purge URL" for the plain address reaches every copy of the page. Only when every
-            // parameter is one LiteSpeed leaves out of the cache key: a URL with other parameters
-            // (?page=2, ?filter=...) is a page of its own, and purging the plain address must not
-            // purge it too.
-            $pathOnly = strtok((string) $_SERVER['REQUEST_URI'], '?');
-            if ($pathOnly !== false && $pathOnly !== (string) $_SERVER['REQUEST_URI']
-                && $this->onlyIgnoredParams((string) parse_url((string) $_SERVER['REQUEST_URI'], PHP_URL_QUERY))) {
-                $this->cacheTags[] = LiteSpeedCacheCore::urlTag($pathOnly);
+            // LiteSpeed leaves some query parameters (fbclid, utm_*, ...) out of the cache key, so a
+            // URL with them is served from the same cache copy as the URL without them, and that copy
+            // carries the URL tag of the request that built it. Tag the URL without those parameters
+            // as well, so "Purge URL" for it reaches the copy. Other parameters (?page=2, ?filter=...)
+            // stay in that URL: those pages have copies of their own.
+            $keyUrl = $this->withoutIgnoredParams((string) $_SERVER['REQUEST_URI']);
+            if ($keyUrl !== (string) $_SERVER['REQUEST_URI']) {
+                $this->cacheTags[] = LiteSpeedCacheCore::urlTag($keyUrl);
             }
         }
 
@@ -1969,55 +1967,55 @@ class plgSystemLSCache extends CMSPlugin {
     }
 
     /**
-     * True when every parameter of the query string is one that LiteSpeed leaves out of the cache
-     * key, so the page is served from the same cache copy as the plain address.
+     * The URL as LiteSpeed keys its cache copy: without the query parameters it leaves out of the
+     * cache key. The other parameters keep their order; with none left, the path alone.
      *
-     * The names come from the site's own LiteSpeed rules: the "CacheKeyModify -qs:<name>" lines of
-     * the .htaccess file ("utm*" style wildcards included). Without such lines LiteSpeed keeps every
-     * parameter in the cache key, each URL has its own cache copy and URL tag, and the path alone
-     * is never needed.
+     * The ignored names are the ones commonly set (fbclid, gclid, utm*, _ga), plus the site's own
+     * "CacheKeyModify -qs:<name>" lines in .htaccess ("utm*" style wildcards included). The common
+     * names are always included because CacheKeyModify can also be set for the whole server or
+     * virtual host, where .htaccess doesn't show it; if LiteSpeed does keep one of them in the key,
+     * the extra tag is harmless (it's the same page).
      *
-     * @param   string  $query  The query string, without "?"
+     * @param   string  $uri  The request URI (path and query string)
      *
-     * @return  bool
+     * @return  string
      */
-    private function onlyIgnoredParams($query) {
+    private function withoutIgnoredParams($uri) {
         static $ignored = null;
 
+        $parts = explode('?', $uri, 2);
+        if (!isset($parts[1])) {
+            return $uri;
+        }
+
         if ($ignored === null) {
-            $ignored = [];
+            $ignored = ['fbclid', 'gclid', 'utm*', '_ga'];
             $rules   = @file_get_contents(JPATH_ROOT . '/.htaccess');
 
             if (is_string($rules) && preg_match_all('/^\s*CacheKeyModify\s+-qs:(\S+)/mi', $rules, $m)) {
-                $ignored = array_map('strtolower', $m[1]);
+                $ignored = array_values(array_unique(array_merge($ignored, array_map('strtolower', $m[1]))));
             }
         }
 
-        if ($query === '' || !$ignored) {
-            return false;
-        }
+        $kept = [];
 
-        foreach (explode('&', $query) as $pair) {
+        foreach (explode('&', $parts[1]) as $pair) {
             if ($pair === '') {
                 continue;
             }
 
-            $name  = strtolower(rawurldecode(strtok($pair, '=')));
-            $found = false;
+            $name = strtolower(rawurldecode((string) strtok($pair, '=')));
 
             foreach ($ignored as $rule) {
                 if ($rule === $name || (substr($rule, -1) === '*' && strncmp($name, substr($rule, 0, -1), strlen($rule) - 1) === 0)) {
-                    $found = true;
-                    break;
+                    continue 2;
                 }
             }
 
-            if (!$found) {
-                return false;
-            }
+            $kept[] = $pair;
         }
 
-        return true;
+        return $kept ? $parts[0] . '?' . implode('&', $kept) : $parts[0];
     }
 
     public function onAjaxLscache() {
