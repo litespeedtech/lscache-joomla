@@ -1411,6 +1411,13 @@ class plgSystemLSCache extends CMSPlugin {
      * @since    0.1
      */
     protected function isExcluded() {
+        // The password reset and username reminder forms redirect back to their own page with a
+        // message. Served from the cache, that page never shows it.
+        $input = $this->app->input;
+        if (($input->getCmd('option', '') === 'com_users') && in_array($input->getCmd('view', ''), array('reset', 'remind'), true)) {
+            return true;
+        }
+
         $option = $this->pageElements["option"];
         if ($option && $this->isOptionExcluded($option)) {
             return true;
