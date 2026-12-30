@@ -175,6 +175,10 @@ class plgSystemLSCache extends CMSPlugin {
             if($app->input->get("lscache_formtoken")=="1"){
                 $token = JSession::getFormToken();
                 $app->input->post->set($token,'1');
+                // Some forms check the token in the request input, e.g. the com_users reset confirmation.
+                if (JFactory::getUser()->get('guest')) {
+                    $app->input->request->set($token,'1');
+                }
             }
         }
 
@@ -458,9 +462,16 @@ class plgSystemLSCache extends CMSPlugin {
 
         $content = $this->app->getBody();
         $token = JSession::getFormToken();
-        $search = '#<input.*?name="'. $token . '".*?>#';
+        // [^>]* keeps the match inside one tag: on minified HTML, .*? ran over the fields before
+        // the token and removed them. Quotes around the name are optional in HTML5.
+        $search = '#<input[^>]*name=["\']?' . $token . '["\']?[^>]*>#';
         $replace = '<input type="hidden" name="lscache_formtoken" value="1">';
         $data = preg_replace($search, $replace, $content, -1, $count);
+        if ($data === null) {
+            // PCRE error: leave the page as it is and don't cache it, it still holds the real token.
+            header('X-LiteSpeed-Cache-Control: no-cache' . ($this->esion ? ',esi=on' : ''));
+            return;
+        }
         $this->app->setBody($data);
         
         if ($cacheTimeout == 0) {
